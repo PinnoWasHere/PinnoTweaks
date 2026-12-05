@@ -37,3 +37,30 @@ jobs:
           path: .release/*.zip
           include-hidden-files: true
           if-no-files-found: error
+
+      # The packager's GitHub Release carries the whole CHANGELOG.md. This puts only the tag's
+      # version section there and marks the release Latest. It makes the release itself when
+      # the packager made none (no GITHUB_OAUTH, or -d).
+      - name: GitHub Release notes from this version's changelog
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            /^#+ / {
+              level = match($0, /[^#]/) - 1
+              if (found && level <= start) exit
+              if (!found && $NF == v) { found = 1; start = level; next }
+            }
+            found
+          ' CHANGELOG.md | sed '/./,$!d' > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "::warning::CHANGELOG.md has no section for $version"
+            echo "See CHANGELOG.md." > release-notes.md
+          fi
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --notes-file release-notes.md --latest
+          else
+            gh release create "$GITHUB_REF_NAME" .release/*.zip --title "$GITHUB_REF_NAME" --notes-file release-notes.md --latest
+          fi
